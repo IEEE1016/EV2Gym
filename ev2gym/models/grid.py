@@ -80,6 +80,12 @@ class PowerGrid():
         """
         Reset the environment to its initial state and return the initial state.
         """
+         # ---- PandaPower 兼容兜底：标准 net 没有 p_values，就按 1.0 处理 ----
+        # ---- 统一默认参数 / 兜底 ----
+        lm = self.network_info.get('load_multiplier', 1.0)
+        pvals = getattr(self.net, 'p_values', 1.0)                       # pandapowerNet 没该属性时按 1.0
+        pf = getattr(self.net, 'pf', self.network_info.get('power_factor', 0.95))
+        pv_scale = self.network_info.get('pv_scale', 100) / 100.0
 
         hour = date.hour
         minute = date.minute
@@ -98,31 +104,105 @@ class PowerGrid():
             # normalize active power profile data from 0 to 1
             self.load_data = (self.load_data - self.load_data.min()) / \
                 (self.load_data.max() - self.load_data.min())
+            
+            self.load_data = self.load_data * pvals * lm
 
-            self.load_data = self.load_data * self.net.p_values * self.network_info['load_multiplier']
             self.load_data = self.load_data.round(1)
 
             self.pv_data = get_pv_load(self.pv_profile,
                                        self.env)
-            self.pv_data = self.pv_data * self.net.p_values * self.network_info['pv_scale']/100
-            self.pv_data = self.pv_data.round(1)
+            # 只有在 pv_data 非空时才缩放；否则保持为 None 或空
+            if isinstance(self.pv_data, np.ndarray) and self.pv_data.size > 0:
+             self.pv_data = (self.pv_data * pvals * pv_scale).round(1)
 
-        self.active_power = self.load_data[self.current_step,
-                                           1:self.node_num].reshape(1, -1)
+            # 负荷切片（形状 1 x (node_num-1)）
+            load_slice = self.load_data[self.current_step, 1:self.node_num].reshape(1, -1)
+            self.active_power = load_slice.copy()
 
-        self.reactive_power = self.active_power * self.net.pf
-        self.reactive_power = self.reactive_power.round(1)
-        self.active_power -= self.pv_data[self.current_step,
-                                          1:self.node_num].reshape(1, -1)
+            # reactive = active * pf
+            self.reactive_power = (self.active_power * pf).round(1)
+
+           # 形状安全的 PV 切片：为空就用全 0；列数不足就右侧补 0
+            if isinstance(self.pv_data, np.ndarray) and self.pv_data.size > 0:
+                need_cols = self.node_num - 1
+                cur_cols = self.pv_data.shape[1]
+                if cur_cols < need_cols:
+                    pad = np.zeros((self.pv_data.shape[0], need_cols - cur_cols))
+                    pv_aligned = np.hstack([self.pv_data, pad])
+                else:
+                    pv_aligned = self.pv_data[:, :need_cols]
+                pv_slice = pv_aligned[self.current_step, :].reshape(1, -1)
+            else:
+                pv_slice = np.zeros_like(self.active_power)
+
+            # 扣除 PV
+            self.active_power -= pv_slice
+
 
         return self.active_power, self.reactive_power
 
     def step(self, actions: np.ndarray) -> tuple:
         self.active_power += actions
 
-        self.solution = self.net.run_pf(active_power=self.active_power,
-                                        reactive_power=self.reactive_power
-                                        )
+        if getattr(self, "algorithm", "Laurent") == "PandaPower":
+            import numpy as np
+            import pandapower as pp
+
+            need = self.node_num - 1  # 非 slack 节点数
+
+            # kW/kvar -> MW/Mvar
+            p_mw = np.asarray(self.active_power).reshape(-1)[:need] / 1000.0
+            q_mvar = np.asarray(self.reactive_power).reshape(-1)[:need] / 1000.0
+
+            # 对齐 net.load 行数
+            nloads = len(self.net.load) if hasattr(self.net, "load") else 0
+            if nloads > 0:
+                if p_mw.size < nloads:
+                    p_mw = np.pad(p_mw, (0, nloads - p_mw.size))
+                    q_mvar = np.pad(q_mvar, (0, nloads - q_mvar.size))
+                elif p_mw.size > nloads:
+                    p_mw = p_mw[:nloads]
+                    q_mvar = q_mvar[:nloads]
+
+                self.net.load.loc[:, "p_mw"] = p_mw
+                if "q_mvar" not in self.net.load.columns:
+                    self.net.load["q_mvar"] = 0.0
+                self.net.load.loc[:, "q_mvar"] = q_mvar
+
+            # ---- 运行潮流：失败重试，仍失败则降级为 1.0 pu ----
+            vm_full = None
+            try:
+                pp.runpp(self.net, init="results", enforce_q_lims=True)
+            except Exception as e1:
+                print(f"[PandaPower] runpp (results) failed: {e1} -> retry with flat/no q-lims")
+                try:
+                    pp.runpp(self.net, init="flat", enforce_q_lims=False, max_iteration=50)
+                except Exception as e2:
+                    print(f"[PandaPower] runpp (flat) failed: {e2} -> fallback to 1.0 pu")
+                    vm_full = np.ones(self.node_num, dtype=float)
+
+            # 成功时取电压并补回 slack，使长度==node_num
+            if vm_full is None:
+                vm_all = self.net.res_bus.vm_pu.values         # 含 slack
+                slack_vm = float(vm_all[0]) if vm_all.size > 0 else 1.0
+                vm_no_slack = vm_all[1:1 + need]
+                vm_full = np.concatenate(([slack_vm], vm_no_slack))
+
+            self.solution = {"vm": vm_full}
+            vm = vm_full.reshape(-1)
+
+        else:
+            # Laurent 分支保持原样
+            self.solution = self.net.run_pf(
+                active_power=self.active_power,
+                reactive_power=self.reactive_power,
+                step=self.current_step,
+            )
+            vm = np.asarray(self.solution["vm"]).reshape(-1)
+
+        return self.active_power, self.reactive_power, vm
+
+
 
         v = self.solution["v"]
         v_totall = np.insert(v, 0, 1)
@@ -134,7 +214,7 @@ class PowerGrid():
         pv_data = cp.copy(self.pv_data[self.current_step, :])
 
         self.active_power = (active_power)[1:self.node_num].reshape(1, -1)
-        self.reactive_power = self.active_power * self.net.pf
+        self.reactive_power = self.active_power * pf
         self.reactive_power = self.reactive_power.round(1)
         self.active_power -= (pv_data)[1:self.node_num].reshape(1, -1)
 

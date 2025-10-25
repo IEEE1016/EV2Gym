@@ -62,7 +62,7 @@ class EV2Gym(gym.Env):
 
         # read yaml config file
         assert config_file is not None, "Please provide a config file!!!"
-        self.config = yaml.load(open(config_file, 'r'), Loader=yaml.FullLoader)
+        self.config = yaml.load(open(config_file, 'r', encoding='utf-8'), Loader=yaml.FullLoader)
 
         self.generate_rnd_game = generate_rnd_game
         self.load_from_replay_path = load_from_replay_path
