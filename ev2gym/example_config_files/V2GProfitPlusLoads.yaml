@@ -1,151 +1,133 @@
-# This yml file is used to configure the evsim simulation
+# 该 yml 用于配置 EV2Gym 仿真（场景：workplace，未启用电网潮流）
 
 ##############################################################################
-# Simulation Parameters
+# 仿真总控参数
 ##############################################################################
-timescale: 15 # in minutes per step
-simulation_length: 112 #90 # in steps per simulation
-
-##############################################################################
-# Date and Time
-##############################################################################
-# Year, month, 
-year: 2022 # 2015-2023
-month: 1 # 1-12
-day: 17 # 1-31
-# Whether to get a random date every time the environment is reset
-random_day: True # True or False
-random_hour: False # True or False
-
-# Simulation Starting Time
-# Hour and minute do not change after the environment has been reset
-hour: 5 # Simulation starting hour (24 hour format)
-minute: 0 # Simulation starting minute (0-59)
-
-# Simulate weekdays, weekends, or both
-simulation_days: weekdays # weekdays, weekends, or both
-
-# EV Spawn Behavior
-scenario: workplace # public, private, or workplace
-spawn_multiplier: 5 # 1 is default, the higher the number the more EVs spawn. Play somewhere between 3-7. With 1 often only 1/5 EVs show up.
+timescale: 15                # 每步时长（分钟）
+simulation_length: 112       # 单次仿真总步数（112*15min≈28小时）
 
 ##############################################################################
-# Prices
+# 起始日期与时间
 ##############################################################################
-discharge_price_factor: 1 # how many times more abs(expensive/cheaper) it is to discharge than to charge. Are similar, discharging cost could be a bit higher.
+year: 2022                   # 年（random_day=True 时仅作范围）
+month: 1                     # 月
+day: 17                      # 日
+random_day: True             # 每次 reset 随机日期（受 simulation_days/scene 限制）
+random_hour: False           # 起始小时是否随机（True 时覆盖 hour）
 
+# 固定起始时刻（当 random_hour=False 时生效）
+hour: 5                      # 起始小时（24h）
+minute: 0                    # 起始分钟
+
+simulation_days: weekdays    # 仿真日类型：weekdays / weekends / both
+
+# 车辆到站行为
+scenario: workplace          # public / private / workplace（workplace 会过滤周末）
+spawn_multiplier: 5          # 到达强度（1 为基准；3~7 更明显；过大车辆很密集）
 
 ##############################################################################
-# Distribution Network Settings
+# 电价
 ##############################################################################
-v2g_enabled: True # True or False
-number_of_charging_stations: 25 # Play somewhere 5-20
-number_of_transformers: 1 # if simulate_grid is True then this value is overwritten by the topology file
-number_of_ports_per_cs: 1
-# Provide path if you want to load a specific charging topology
-# *(where chargers are located and what are their characteristics),
-# else write None for a randomized one with the above parameters
-charging_network_topology: None #./config_files/charging_topology_10.json
+discharge_price_factor: 1    # 放电电价相对充电电价的倍数（>1 放电更“值钱”）
 
-simulate_grid: False # True or False
+##############################################################################
+# 充电网络与电网设置
+##############################################################################
+v2g_enabled: True            # 允许车辆向电网放电（双向）
+number_of_charging_stations: 25   # 随机拓扑下的充电站数量（有拓扑文件时会被覆盖）
+number_of_transformers: 1         # 变压器数量（simulate_grid=True 且拓扑文件时会被覆盖）
+number_of_ports_per_cs: 1         # 每个充电站端口数（随机拓扑时生效）
+
+# 拓扑文件：若提供则固定桩/变压器位置与参数；None 则按上面参数随机生成
+charging_network_topology: None # ./config_files/charging_topology_10.json
+
+simulate_grid: False         # 不启用配电网潮流仿真（下方 network_info 不参与计算）
 network_info: 
-  vm_pu: 1.0 # Voltage magnitude in per unit
-  s_base: 1000 # Base power in kVA
-  load_multiplier: 1 # Load multiplier for the grid
-  pv_scale: 80 # Percentage% of maximum PV power with respect to the total load of the bus
-  bus_info_file: './ev2gym/data/network_data/node_34/Nodes_34.csv'
-  branch_info_file: './ev2gym/data/network_data/node_34/Lines_34.csv'
+  vm_pu: 1.0                 # 电压标幺初值（simulate_grid=False 时不会用到）
+  s_base: 1000               # 基准容量（kVA）
+  load_multiplier: 1         # 负荷倍率
+  pv_scale: 80               # 光伏规模（%）
+  bus_info_file: './ev2gym/data/network_data/node_34/Nodes_34.csv'   # 节点文件
+  branch_info_file: './ev2gym/data/network_data/node_34/Lines_34.csv' # 支路文件
   # bus_info_file: './ev2gym/data/network_data/node_123/Nodes_123.csv'
   # branch_info_file: './ev2gym/data/network_data/node_123/Lines_123.csv'
 
-pf_solver: 'Laurent' # 'Laurent' or 'PandaPower'
+pf_solver: 'Laurent'         # 潮流求解器（simulate_grid=False 时不使用）
 
 ##############################################################################
-# Power Setpoints Settings
+# 跟踪指令（PST）设置
 ##############################################################################
-# How much the total power setpoints can vary in percentage compared to the nominal power
-# The higher the number the easier it is to meet the power setpoints, the opposite for negative numbers
-power_setpoint_enabled: False # True or False
-power_setpoint_flexiblity: 80 # (in percentage +/- %)
+# 相对额定功率的可变幅度（±%）。越大越容易满足跟踪目标
+power_setpoint_enabled: False # 不启用总功率跟踪目标（PST）
+power_setpoint_flexiblity: 80 # PST 可变幅度（±%）；本配置关闭 PST，此项无效
 
 ##############################################################################
-# Inflexible Loads, Solar Generation, and Demand Response
+# 刚性负荷、光伏、需求响应（simulate_grid=False 时这些会作用在 transformer 上）
 ##############################################################################
-# Whether to include inflexible loads in the transformer power limit, such as residential loads
-tr_seed: -1 # seed for the random number generator of transformer loads(-1 for random seed)
+tr_seed: -1                  # 变压器负荷随机种子（-1 表示每次随机）
 
-# !!! If simulate_grid is True, the following settings are ignored and the loads and solar power are taken from the grid model
-inflexible_loads: # Offices, homes
-  include: True # True or False
-  inflexible_loads_capacity_multiplier_mean: 1 # 1 is default, the higher the number the more inflexible loads
-  forecast_mean: 30 # in percentage of load at time t%
-  forecast_std: 5 # in percentage of load at time t%
+# 注意：simulate_grid=True 时，下方由电网模型接管；此处为 False，因此本段生效
+inflexible_loads:            # 办公/住宅等不可调负荷
+  include: True              # 在变压器容量里考虑不可调负荷
+  inflexible_loads_capacity_multiplier_mean: 1 # 不可调负荷强度倍率
+  forecast_mean: 30          # 负荷预测均值误差（%）
+  forecast_std: 5            # 负荷预测标准差（%）
 
-# PV solar Power
-solar_power:
-  include: True # True or False
-  solar_power_capacity_multiplier_mean: 1 # 1 is default, the higher the number the more solar power
-  forecast_mean: 20 # in percentage of load at time t%
-  forecast_std: 5 # in percentage of load at time t%
+solar_power:                 # 光伏
+  include: True              # 启用光伏曲线
+  solar_power_capacity_multiplier_mean: 1 # 光伏容量倍率
+  forecast_mean: 20          # 光伏预测均值误差（%）
+  forecast_std: 5            # 光伏预测标准差（%）
 
-# Whether to include demand response in the transformer power limit
-demand_response:
-  include: True # True or False
-  events_per_day: 1
-  #How much of the transformer power limit can be used for demand response
-  event_capacity_percentage_mean: 35 # (in percentage +/- %) reduction
-  event_capacity_percentage_std: 5 # (in percentage +/- %)
-  event_length_minutes_min: 60
-  event_length_minutes_max: 60
-  event_start_hour_mean: 12
-  event_start_hour_std: 2
-  # How many minutes ahead we know the event is going to happen
-  notification_of_event_minutes: 60
+demand_response:             # 需求响应（DR）：动态下调变压器可用容量
+  include: True              # 启用 DR
+  events_per_day: 1          # 每日事件数
+  event_capacity_percentage_mean: 35 # 容量下调均值（%）
+  event_capacity_percentage_std: 5   # 容量下调标准差（%）
+  event_length_minutes_min: 60       # 事件最短时长（分钟）
+  event_length_minutes_max: 60       # 事件最长时长（分钟）
+  event_start_hour_mean: 12          # 起始时间均值（小时）
+  event_start_hour_std: 2            # 起始时间标准差（小时）
+  notification_of_event_minutes: 60  # 控制器提前获知事件的分钟数
 
 ##############################################################################
-# EV Specifications
+# 车辆参数（EV）
 ##############################################################################
-heterogeneous_ev_specs: True #if False, each EV has the same specifications
-# such as battery capacity, charging rate, etc.
-ev_specs_file: ./ev2gym/data/ev_specs_v2g_enabled2024.json # path to the file with the EV specifications
+heterogeneous_ev_specs: True # 使用异质车辆参数（从文件加载）
+ev_specs_file: ./ev2gym/data/ev_specs_v2g_enabled2024.json # 异质参数文件路径
 
 ##############################################################################
-# Default Model values
+# 默认模型参数（未提供拓扑/异质参数时作为兜底）
 ##############################################################################
-# These values are used if not using a charging network topology file or 
-# if the EV specifications are not provided
-
-# Default Transformer model
+# 变压器默认参数
 transformer:
-  max_power: 100 # in kW
+  max_power: 100             # 变压器额定功率（kW）
 
-# Default Charging Station model
+# 充电站默认参数
 charging_station:  
-  min_charge_current: 0 # Amperes
-  max_charge_current: 32 # Amperes
-  min_discharge_current: 0 # Amperes (actual value <=0)
-  max_discharge_current: -32 # Amperes (actual value <=0)
-  voltage: 400 # Line-Line Voltage in Volts
-  phases: 3 # 1,2, or 3
+  min_charge_current: 0      # 最小充电电流（A）
+  max_charge_current: 32     # 最大充电电流（A）
+  min_discharge_current: 0   # 最小放电电流阈值（A，实际应<=0；0=禁用轻微放电）
+  max_discharge_current: -32 # 最大放电电流（A，负号=放电能力）
+  voltage: 400               # 线电压（V，线-线）
+  phases: 3                  # 相数（1/2/3）
 
-# Default EV model
+# EV 默认参数（当 heterogeneous_ev_specs=False 或单车未覆盖时使用）
 ev:
-  #The following values are used if "heterogeneous_ev_specs = False"
-  battery_capacity: 50 # in kWh
-  max_ac_charge_power: 11 # in kW
-  min_ac_charge_power: 0 # in kW
-  max_dc_charge_power: 50 # in kW
-  max_discharge_power: -11 # in kW
-  min_discharge_power: 0 # in kW
-  ev_phases: 3  
-  charge_efficiency: 1 # 0-1 (0% - 100%)
-  discharge_efficiency: 1 # 0-1 (0% - 100%)
-  transition_soc: 1 # 0-1 (0% - 100%)
+  battery_capacity: 50       # 电池容量（kWh）
+  max_ac_charge_power: 11    # 交流最大充电功率（kW）
+  min_ac_charge_power: 0     # 交流最小充电功率（kW）
+  max_dc_charge_power: 50    # 直流最大充电功率（kW）
+  max_discharge_power: -11   # 最大放电功率（kW，负值）
+  min_discharge_power: 0     # 最小放电功率阈值（kW，0=禁放）
+  ev_phases: 3               # 车辆支持的最大相数
+  charge_efficiency: 1       # 充电效率（0~1）
+  discharge_efficiency: 1    # 放电效率（0~1）
+  transition_soc: 1          # 两阶段充电模型转折 SoC（=1 表示无降额区）
 
-  #The following values are also used if "heterogeneous_ev_specs = True"
-  min_battery_capacity: 5 # in kWh
-  min_time_of_stay: 180 # in minutes
-  min_emergency_battery_capacity: 25 # in kWh # a value that is monitore but not enforced!
-  desired_capacity: 1 # in (0-1) (0% - 100%)
-  #if trasition_soc is < 1, the curve of the line is affected by:
-  transition_soc_multiplier: 5 # default 1 (the higher the number the shorter the effect of CCCV region)
+  # 下列字段在异质/同质两种模式下都会用到（单车未覆盖时）
+  min_battery_capacity: 5    # 允许的最低容量（kWh）
+  min_time_of_stay: 180      # 最短停留时间（分钟）
+  min_emergency_battery_capacity: 25 # 紧急容量阈值（kWh，监控用）
+  desired_capacity: 1        # 离站目标 SoC（0~1，1=100%）
+  transition_soc_multiplier: 5 # 转折区衰减强度（越大，CCCV 区影响越“短促”）
