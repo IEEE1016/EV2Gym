@@ -46,7 +46,7 @@ def eval():
         load_from_replay_path=replay_path,
         verbose=False,
         save_replay=True,
-        save_plots=save_plots,
+        save_plots=True,
     )
 
     # 新回放文件的输出路径（基于 env 的仿真名自动生成）
